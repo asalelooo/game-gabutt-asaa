@@ -1,0 +1,469 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Pastel Sky Runner 3D</title>
+<style>
+  *{box-sizing:border-box;user-select:none;-webkit-user-select:none;touch-action:none}
+  html,body{position:fixed;inset:0;margin:0;width:100%;height:100dvh;overflow:hidden;background:linear-gradient(180deg,#fbcfe8 0%,#bae6fd 100%);font-family:system-ui,-apple-system,sans-serif;font-weight:700}
+  #hud{position:fixed;inset:12px 12px auto;display:flex;justify-content:space-between;align-items:center;gap:8px;z-index:10;pointer-events:none}
+  .pill{background:rgba(30,27,75,.72);backdrop-filter:blur(6px);color:#fff;padding:8px 14px;border-radius:999px;font-size:13px;border:1.5px solid rgba(244,114,182,.55);box-shadow:0 0 14px rgba(244,114,182,.3)}
+  .hud-right{display:flex;gap:8px;pointer-events:auto}
+  button{border:0;border-radius:14px;padding:10px 14px;font-weight:800;cursor:pointer;font-family:inherit}
+  .btn-main{background:linear-gradient(135deg,#f472b6,#38bdf8);color:#fff;box-shadow:0 6px 20px rgba(244,114,182,.45)}
+  .btn-ghost{background:rgba(30,27,75,.75);color:#fff;border:1.5px solid rgba(186,230,253,.45)}
+  #overlay{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(30,27,75,.48);backdrop-filter:blur(4px);z-index:20;padding:16px}
+  .card{width:min(350px,100%);background:rgba(24,20,58,.92);color:#fff;border-radius:24px;padding:24px;text-align:center;border:2px solid #f472b6;box-shadow:0 0 30px rgba(244,114,182,.35)}
+  .skins{display:flex;justify-content:center;gap:8px;margin:14px 0}
+  .skin{padding:8px 12px;border-radius:12px;background:#312e81;color:#e0e7ff;border:2px solid transparent;font-size:13px}
+  .skin.active{border-color:#f472b6;background:#4c1d95;box-shadow:0 0 12px rgba(244,114,182,.5)}
+  #turbo-tag{position:fixed;top:56px;left:50%;transform:translateX(-50%);background:linear-gradient(90deg,#ec4899,#06b6d4);color:#fff;padding:4px 14px;border-radius:999px;font-size:12px;letter-spacing:.5px;z-index:10;box-shadow:0 0 16px rgba(6,182,212,.6)}
+  .hidden{display:none!important}
+</style>
+</head>
+<body>
+<!-- Ganti src="" dengan nama file MP3 kamu di SPCK Editor kalau mau pakai lagu sendiri -->
+<audio id="bgm" loop preload="auto" src=""></audio>
+
+<div id="hud" class="hidden">
+  <div class="pill">Skor: <span id="score">0</span> · Koin: <span id="coins">0</span></div>
+  <div id="status" class="pill hidden"></div>
+  <div class="hud-right">
+    <button id="btn-mute" class="btn-ghost">🔊</button>
+    <button id="btn-pause" class="btn-ghost">II</button>
+  </div>
+</div>
+<div id="turbo-tag" class="hidden">⚡ TURBO AKTIF ⚡</div>
+
+<div id="overlay">
+  <div class="card">
+    <h2 id="title" style="margin:0 0 6px;color:#fbcfe8">Pastel Sky Runner 3D</h2>
+    <p id="sub" style="margin:0;color:#bae6fd;font-size:14px">Rekor Tertinggi: <span id="best">0</span></p>
+    <div class="skins">
+      <button class="skin active" data-skin="pink">Pinky</button>
+      <button class="skin" data-skin="blue">Baby Blue</button>
+      <button class="skin" data-skin="gold">Neon Gold</button>
+    </div>
+    <button id="btn-play" class="btn-main" style="width:100%;font-size:16px">Mulai Main</button>
+    <p style="margin:12px 0 0;color:#cbd5e1;font-size:12px">Geser Kiri/Kanan · Geser Atas Lompat (2x) · Geser Bawah Slide</p>
+  </div>
+</div>
+
+<script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
+<script>
+const LANES = [-2.6, 0, 2.6];
+const SKINS = {
+  pink: { shirt: 0xf472b6, trim: 0x38bdf8 },
+  blue: { shirt: 0x38bdf8, trim: 0xf472b6 },
+  gold: { shirt: 0xfacc15, trim: 0xe879f9 }
+};
+
+let audioCtx, muted = false, bgmTimer = null;
+const bgmEl = document.getElementById('bgm');
+
+function beep(freq, type = 'sine', dur = 0.12, slide = null, vol = 0.13) {
+  if (muted) return;
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+  const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+  o.type = type;
+  o.frequency.setValueAtTime(freq, audioCtx.currentTime);
+  if (slide) o.frequency.exponentialRampToValueAtTime(slide, audioCtx.currentTime + dur);
+  g.gain.setValueAtTime(vol, audioCtx.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
+  o.connect(g); g.connect(audioCtx.destination);
+  o.start(); o.stop(audioCtx.currentTime + dur);
+}
+
+function startMusic() {
+  if (muted) return;
+  if (bgmEl.getAttribute('src')) {
+    bgmEl.volume = 0.45;
+    bgmEl.play().catch(() => {});
+    return;
+  }
+  if (bgmTimer) return;
+  const notes = [523.25, 659.25, 783.99, 659.25, 587.33, 698.46, 880, 698.46];
+  let step = 0;
+  bgmTimer = setInterval(() => {
+    if (mode === 'playing' && !muted) {
+      beep(notes[step % notes.length], 'triangle', 0.22, null, 0.045);
+      step++;
+    }
+  }, 280);
+}
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.FogExp2(0xe0f2fe, 0.0115);
+const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 160);
+camera.position.set(0, 5.2, 9.5);
+camera.lookAt(0, 1.8, -8);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+document.body.appendChild(renderer.domElement);
+
+scene.add(new THREE.HemisphereLight(0xffffff, 0xf472b6, 0.95));
+const sun = new THREE.DirectionalLight(0xfff1f2, 1.15);
+sun.position.set(14, 28, 16);
+scene.add(sun);
+
+// Karakter 3D Pastel Neon
+const player = new THREE.Group();
+const pivot = new THREE.Group();
+player.add(pivot);
+scene.add(player);
+
+const matShirt = new THREE.MeshStandardMaterial({ color: SKINS.pink.shirt, emissive: 0x9d174d, emissiveIntensity: 0.2 });
+const matTrim  = new THREE.MeshStandardMaterial({ color: SKINS.pink.trim, emissive: 0x0284c7, emissiveIntensity: 0.35 });
+const matSkin  = new THREE.MeshStandardMaterial({ color: 0xffedd5 });
+const matPants = new THREE.MeshStandardMaterial({ color: 0x312e81 });
+
+const torso = new THREE.Mesh(new THREE.BoxGeometry(0.9, 1.1, 0.5), matShirt);
+torso.position.y = 1.4;
+const head = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.78, 0.78), matSkin);
+head.position.y = 2.35;
+const band = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.18, 0.84), matTrim);
+band.position.y = 2.52;
+const legL = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.85, 0.35), matPants);
+legL.position.set(-0.24, 0.45, 0);
+const legR = legL.clone(); legR.position.x = 0.24;
+const armL = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.8, 0.28), matSkin);
+armL.position.set(-0.64, 1.45, 0);
+const armR = armL.clone(); armR.position.x = 0.64;
+
+const shieldMesh = new THREE.Mesh(
+  new THREE.SphereGeometry(1.75, 18, 18),
+  new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.32, wireframe: true })
+);
+shieldMesh.position.y = 1.4;
+shieldMesh.visible = false;
+pivot.add(torso, head, band, legL, legR, armL, armR);
+player.add(shieldMesh);
+
+// Lintasan Pastel Neon
+const tiles = [];
+const tileMat = new THREE.MeshStandardMaterial({ color: 0xfff1f2 });
+const lineMat = new THREE.MeshBasicMaterial({ color: 0x7dd3fc });
+const railMat = new THREE.MeshStandardMaterial({ color: 0xf472b6, emissive: 0xdb2777, emissiveIntensity: 0.4 });
+
+for (let i = 0; i < 8; i++) {
+  const g = new THREE.Group();
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(8.4, 0.5, 22), tileMat);
+  deck.position.y = -0.25;
+  const l1 = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.04, 22), lineMat); l1.position.set(-1.3, 0.01, 0);
+  const l2 = l1.clone(); l2.position.x = 1.3;
+  const r1 = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.36, 22), railMat); r1.position.set(-4.2, 0.12, 0);
+  const r2 = r1.clone(); r2.position.x = 4.2;
+  g.add(deck, l1, l2, r1, r2);
+  g.position.z = -i * 22 + 10;
+  scene.add(g); tiles.push(g);
+}
+
+// Bentuk Partikel Hati & Bintang
+const heartShape = new THREE.Shape();
+heartShape.moveTo(0, 0.15);
+heartShape.bezierCurveTo(0, 0.28, -0.22, 0.28, -0.22, 0.1);
+heartShape.bezierCurveTo(-0.22, -0.08, 0, -0.2, 0, -0.32);
+heartShape.bezierCurveTo(0, -0.2, 0.22, -0.08, 0.22, 0.1);
+heartShape.bezierCurveTo(0.22, 0.28, 0, 0.28, 0, 0.15);
+const heartGeo = new THREE.ShapeGeometry(heartShape);
+const starGeo = new THREE.OctahedronGeometry(0.22, 0);
+
+let mode = 'menu', score = 0, coins = 0;
+let best = +localStorage.getItem('psr_best') || 0;
+let speed = 22, lane = 1, targetX = 0, y = 0, vy = 0, jumps = 2;
+let slideTimer = 0, flip = 0, spawnDist = 0;
+let buff = { shield: 0, magnet: 0, boots: 0 };
+const obs = [], coinList = [], buffs = [], fxList = [];
+
+const obsMat = new THREE.MeshStandardMaterial({ color: 0xec4899, emissive: 0xbe185d, emissiveIntensity: 0.25 });
+const moverMat = new THREE.MeshStandardMaterial({ color: 0x06b6d4, emissive: 0x0891b2, emissiveIntensity: 0.35 });
+const coinMat = new THREE.MeshStandardMaterial({ color: 0xfde047, emissive: 0xeab308, emissiveIntensity: 0.4 });
+
+function spawnParticles(pos, count = 10) {
+  for (let i = 0; i < count; i++) {
+    const isHeart = i % 2 === 0;
+    const mat = new THREE.MeshBasicMaterial({ color: isHeart ? 0xf472b6 : 0x38bdf8, side: THREE.DoubleSide });
+    const m = new THREE.Mesh(isHeart ? heartGeo : starGeo, mat);
+    m.position.copy(pos);
+    m.userData = {
+      vx: (Math.random() - 0.5) * 7,
+      vy: Math.random() * 6 + 2,
+      vz: (Math.random() - 0.5) * 7,
+      life: 0.65
+    };
+    scene.add(m); fxList.push(m);
+  }
+}
+
+function clearEntities() {
+  [obs, coinList, buffs, fxList].forEach(arr => {
+    while (arr.length) scene.remove(arr.pop());
+  });
+}
+
+function resetGame() {
+  clearEntities();
+  score = 0; coins = 0; speed = 22; lane = 1; targetX = 0;
+  y = 0; vy = 0; jumps = 2; slideTimer = 0; flip = 0; spawnDist = 0;
+  buff = { shield: 0, magnet: 0, boots: 0 };
+  player.position.set(0, 0, 0);
+  pivot.scale.set(1, 1, 1); pivot.rotation.set(0, 0, 0);
+  shieldMesh.visible = false;
+  document.getElementById('turbo-tag').classList.add('hidden');
+}
+
+function spawnWave() {
+  const z = -125;
+  const safe = Math.floor(Math.random() * 3);
+
+  // Peluang rintangan geser kiri-kanan saat skor mulai naik
+  if (score > 180 && Math.random() < 0.38) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(2.0, 1.15, 0.85), moverMat);
+    m.position.set(0, 0.58, z);
+    m.userData = { type: 'mover', phase: Math.random() * 6.28, spd: 2.4 + Math.min(2, score / 800) };
+    scene.add(m); obs.push(m);
+    for (let c = 0; c < 4; c++) {
+      const cm = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.14, 14), coinMat);
+      cm.rotation.x = Math.PI / 2;
+      cm.position.set(LANES[safe], 1.7, z - c * 2.5);
+      scene.add(cm); coinList.push(cm);
+    }
+    return;
+  }
+
+  for (let l = 0; l < 3; l++) {
+    if (l === safe) continue;
+    const type = Math.random() < 0.5 ? 'low' : 'high';
+    const m = new THREE.Mesh(new THREE.BoxGeometry(2.1, type === 'low' ? 1.0 : 1.3, 0.8), obsMat);
+    m.position.set(LANES[l], type === 'low' ? 0.5 : 2.35, z);
+    m.userData = { type };
+    scene.add(m); obs.push(m);
+  }
+  for (let c = 0; c < 4; c++) {
+    const cm = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.14, 14), coinMat);
+    cm.rotation.x = Math.PI / 2;
+    cm.position.set(LANES[safe], 0.9, z - c * 2.6);
+    scene.add(cm); coinList.push(cm);
+  }
+  if (Math.random() < 0.26) {
+    const kinds = ['shield', 'magnet', 'boots'];
+    const kind = kinds[Math.floor(Math.random() * kinds.length)];
+    const colors = { shield: 0x38bdf8, magnet: 0xf472b6, boots: 0xfacc15 };
+    const bm = new THREE.Mesh(new THREE.OctahedronGeometry(0.55, 0), new THREE.MeshBasicMaterial({ color: colors[kind] }));
+    bm.position.set(LANES[safe], 1.3, z - 12);
+    bm.userData = { kind };
+    scene.add(bm); buffs.push(bm);
+  }
+}
+
+function moveLane(d) {
+  if (mode !== 'playing') return;
+  lane = Math.max(0, Math.min(2, lane + d));
+  targetX = LANES[lane];
+  beep(340, 'sine', 0.08, 440);
+}
+function jump() {
+  if (mode !== 'playing' || jumps <= 0) return;
+  const second = jumps === 1;
+  vy = (buff.boots > 0 ? 17.8 : 14.2) * (second ? 0.92 : 1);
+  jumps--; slideTimer = 0;
+  if (second) {
+    flip = 0.01;
+    spawnParticles(player.position.clone().add(new THREE.Vector3(0, 0.6, 0)), 10);
+  }
+  beep(second ? 560 : 380, 'triangle', 0.18, second ? 960 : 700);
+}
+function slide() {
+  if (mode !== 'playing') return;
+  if (y > 0.2) vy = -25;
+  slideTimer = 0.65; flip = 0; pivot.rotation.x = 0;
+  beep(260, 'sawtooth', 0.14, 120);
+}
+
+const $ = id => document.getElementById(id);
+$('best').textContent = best;
+
+document.querySelectorAll('.skin').forEach(b => b.addEventListener('click', () => {
+  document.querySelectorAll('.skin').forEach(x => x.classList.remove('active'));
+  b.classList.add('active');
+  const s = SKINS[b.dataset.skin];
+  matShirt.color.setHex(s.shirt); matTrim.color.setHex(s.trim);
+  beep(660, 'sine', 0.1, 880);
+}));
+
+function setMode(next) {
+  mode = next;
+  $('overlay').classList.toggle('hidden', next === 'playing');
+  $('hud').classList.toggle('hidden', next === 'menu');
+  if (next !== 'playing') $('turbo-tag').classList.add('hidden');
+  if (next === 'paused') { $('title').textContent = 'Dijeda'; $('btn-play').textContent = 'Lanjut'; }
+  if (next === 'gameover') {
+    $('title').textContent = 'Game Over';
+    $('sub').innerHTML = `Skor: ${Math.floor(score)} · Koin: ${coins} · Rekor: ${best}`;
+    $('btn-play').textContent = 'Main Lagi';
+  }
+}
+
+$('btn-play').addEventListener('click', () => {
+  if (mode !== 'paused') resetGame();
+  $('title').textContent = 'Pastel Sky Runner 3D';
+  $('btn-play').textContent = 'Mulai Main';
+  setMode('playing');
+  startMusic();
+});
+$('btn-pause').addEventListener('click', () => setMode(mode === 'playing' ? 'paused' : 'playing'));
+$('btn-mute').addEventListener('click', () => {
+  muted = !muted;
+  $('btn-mute').textContent = muted ? '🔇' : '🔊';
+  if (muted) bgmEl.pause();
+  else if (mode === 'playing') startMusic();
+});
+
+window.addEventListener('keydown', e => {
+  if (e.code === 'ArrowLeft' || e.code === 'KeyA') moveLane(-1);
+  if (e.code === 'ArrowRight' || e.code === 'KeyD') moveLane(1);
+  if (e.code === 'ArrowUp' || e.code === 'KeyW' || e.code === 'Space') { e.preventDefault(); jump(); }
+  if (e.code === 'ArrowDown' || e.code === 'KeyS') slide();
+  if (e.code === 'KeyP') setMode(mode === 'playing' ? 'paused' : 'playing');
+});
+
+// Kontrol Geser Layar (Swipe)
+let tx = 0, ty = 0;
+window.addEventListener('touchstart', e => { tx = e.touches[0].clientX; ty = e.touches[0].clientY; }, { passive: true });
+window.addEventListener('touchend', e => {
+  if (mode !== 'playing') return;
+  const dx = e.changedTouches[0].clientX - tx, dy = e.changedTouches[0].clientY - ty;
+  if (Math.hypot(dx, dy) < 24) return;
+  if (Math.abs(dx) > Math.abs(dy)) moveLane(dx > 0 ? 1 : -1);
+  else dy < 0 ? jump() : slide();
+}, { passive: true });
+
+let prev = performance.now(), t = 0;
+function loop(now) {
+  requestAnimationFrame(loop);
+  const dt = Math.min((now - prev) / 1000, 0.05);
+  prev = now;
+
+  if (mode === 'playing') {
+    const isTurbo = score >= 450;
+    const maxSpd = isTurbo ? 50 : 38;
+    speed = Math.min(maxSpd, speed + dt * (isTurbo ? 0.65 : 0.45));
+    $('turbo-tag').classList.toggle('hidden', !isTurbo);
+
+    score += speed * dt * (isTurbo ? 1.05 : 0.8);
+    ['shield', 'magnet', 'boots'].forEach(k => buff[k] = Math.max(0, buff[k] - dt));
+    shieldMesh.visible = buff.shield > 0;
+    if (shieldMesh.visible) shieldMesh.rotation.y += dt * 2.5;
+
+    player.position.x += (targetX - player.position.x) * Math.min(1, dt * 16);
+    pivot.rotation.z = (player.position.x - targetX) * 0.14;
+
+    if (y > 0 || vy > 0) {
+      y += vy * dt; vy -= 36 * dt;
+      if (y <= 0) { y = 0; vy = 0; jumps = 2; flip = 0; pivot.rotation.x = 0; }
+    }
+    player.position.y = y;
+    if (flip > 0) pivot.rotation.x -= dt * 12;
+
+    if (slideTimer > 0) { slideTimer -= dt; pivot.scale.y = 0.5; }
+    else pivot.scale.y = 1;
+
+    t += dt * speed * 0.6;
+    legL.rotation.x = Math.sin(t) * 0.8; legR.rotation.x = -Math.sin(t) * 0.8;
+    armL.rotation.x = -Math.sin(t) * 0.7; armR.rotation.x = Math.sin(t) * 0.7;
+
+    const step = speed * dt;
+    tiles.forEach(tile => { tile.position.z += step; if (tile.position.z > 22) tile.position.z -= 22 * 8; });
+
+    spawnDist -= step;
+    if (spawnDist <= 0) { spawnWave(); spawnDist = isTurbo ? 25 : 28; }
+
+    for (let i = obs.length - 1; i >= 0; i--) {
+      const o = obs[i];
+      o.position.z += step;
+      if (o.userData.type === 'mover') {
+        o.userData.phase += dt * o.userData.spd;
+        o.position.x = Math.sin(o.userData.phase) * 2.6;
+      }
+
+      const hitZ = Math.abs(o.position.z) < 0.9 && Math.abs(o.position.x - player.position.x) < 1.12;
+      const hitY = (o.userData.type === 'low' || o.userData.type === 'mover') ? y < 0.95 : slideTimer <= 0 && y < 1.8;
+      if (hitZ && hitY) {
+        if (buff.shield > 0) {
+          buff.shield = 0;
+          beep(420, 'sawtooth', 0.25, 120);
+          spawnParticles(o.position, 14);
+          scene.remove(o); obs.splice(i, 1);
+          continue;
+        }
+        best = Math.max(best, Math.floor(score));
+        localStorage.setItem('psr_best', best);
+        beep(150, 'sawtooth', 0.4, 50);
+        spawnParticles(player.position.clone().add(new THREE.Vector3(0, 1.2, 0)), 18);
+        setMode('gameover');
+        break;
+      }
+      if (o.position.z > 14) { scene.remove(o); obs.splice(i, 1); }
+    }
+
+    for (let i = coinList.length - 1; i >= 0; i--) {
+      const c = coinList[i]; c.position.z += step; c.rotation.z += dt * 4;
+      if (buff.magnet > 0 && c.position.z > -26) {
+        c.position.x += (player.position.x - c.position.x) * Math.min(1, dt * 10);
+      }
+      if (Math.abs(c.position.z) < 1.1 && Math.abs(c.position.x - player.position.x) < 1.2) {
+        coins++; score += 25;
+        beep(980, 'sine', 0.12, 1320);
+        spawnParticles(c.position, 6);
+        scene.remove(c); coinList.splice(i, 1);
+      } else if (c.position.z > 12) { scene.remove(c); coinList.splice(i, 1); }
+    }
+
+    for (let i = buffs.length - 1; i >= 0; i--) {
+      const b = buffs[i]; b.position.z += step; b.rotation.y += dt * 3;
+      if (Math.abs(b.position.z) < 1.2 && Math.abs(b.position.x - player.position.x) < 1.3) {
+        buff[b.userData.kind] = 8;
+        beep(660, 'triangle', 0.2, 1100);
+        spawnParticles(b.position, 14);
+        scene.remove(b); buffs.splice(i, 1);
+      } else if (b.position.z > 12) { scene.remove(b); buffs.splice(i, 1); }
+    }
+
+    $('score').textContent = Math.floor(score);
+    $('coins').textContent = coins;
+    const labels = { shield: 'Perisai', magnet: 'Magnet', boots: 'Lompat Super' };
+    const active = Object.entries(buff).filter(([, v]) => v > 0).map(([k, v]) => `${labels[k]} ${v.toFixed(1)}d`);
+    $('status').classList.toggle('hidden', active.length === 0);
+    $('status').textContent = active.join(' · ');
+  }
+
+  // Animasi partikel hati & bintang
+  for (let i = fxList.length - 1; i >= 0; i--) {
+    const f = fxList[i];
+    f.position.x += f.userData.vx * dt;
+    f.position.y += f.userData.vy * dt;
+    f.position.z += f.userData.vz * dt;
+    f.userData.vy -= 14 * dt;
+    f.rotation.z += dt * 5;
+    f.userData.life -= dt;
+    f.scale.setScalar(Math.max(0.01, f.userData.life * 1.5));
+    if (f.userData.life <= 0) { scene.remove(f); fxList.splice(i, 1); }
+  }
+
+  camera.position.x += (player.position.x * 0.3 - camera.position.x) * Math.min(1, dt * 8);
+  renderer.render(scene, camera);
+}
+requestAnimationFrame(loop);
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+</script>
+</body>
+</html>
